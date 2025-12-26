@@ -21,15 +21,25 @@ const BUCKET_NAME = process.env.R2_BUCKET_NAME || process.env.S3_BUCKET_NAME || 
 const PUBLIC_URL = process.env.R2_PUBLIC_URL || process.env.S3_PUBLIC_URL || `https://images.ugli.design`;
 
 /**
+ * Check if R2 object storage is properly configured
+ */
+export function isR2Configured(): boolean {
+  return !!(process.env.R2_ACCOUNT_ID && 
+            process.env.R2_ACCESS_KEY_ID && 
+            process.env.R2_SECRET_ACCESS_KEY && 
+            process.env.R2_BUCKET_NAME);
+}
+
+/**
  * Upload an image to R2 object storage
- * @param imageId - Unique identifier for the image
+ * @param imageId - Unique identifier for the image (UUID string)
  * @param buffer - Image data as Buffer
  * @param mimeType - MIME type of the image (e.g., 'image/png')
  * @param isPublic - Whether the image should be publicly accessible
  * @returns Public URL of the uploaded image
  */
 export async function uploadImage(
-  imageId: number,
+  imageId: string,
   buffer: Buffer,
   mimeType: string,
   isPublic: boolean = false
@@ -48,8 +58,6 @@ export async function uploadImage(
         Body: buffer,
         ContentType: mimeType,
         CacheControl: 'public, max-age=31536000, immutable',
-        // For public images, set ACL (if R2 supports it)
-        ...(isPublic && { ACL: 'public-read' }),
       },
     });
 
@@ -77,11 +85,57 @@ export async function uploadImage(
 }
 
 /**
+ * Upload image to R2 with fallback to base64.
+ * Returns storage info for database storage.
+ * @param imageId - Unique identifier for the image (UUID string)
+ * @param base64Data - Base64-encoded image data
+ * @param mimeType - MIME type of the image
+ * @param isPublic - Whether the image is public
+ * @returns Object with imageUrl, storageType, and storageUrl
+ */
+export async function uploadImageWithFallback(
+  imageId: string,
+  base64Data: string,
+  mimeType: string,
+  isPublic: boolean = false
+): Promise<{ imageUrl: string; storageType: string; storageUrl: string | null }> {
+  if (!isR2Configured()) {
+    logger.warn('R2 not configured, using base64 storage', { source: 'storage' });
+    return {
+      imageUrl: `data:${mimeType};base64,${base64Data}`,
+      storageType: 'database',
+      storageUrl: null,
+    };
+  }
+
+  try {
+    const buffer = Buffer.from(base64Data, 'base64');
+    const r2Url = await uploadImage(imageId, buffer, mimeType, isPublic);
+    
+    return {
+      imageUrl: r2Url,
+      storageType: 'object',
+      storageUrl: r2Url,
+    };
+  } catch (error) {
+    logger.warn('R2 upload failed, falling back to base64 storage', { 
+      source: 'storage',
+      error: error instanceof Error ? error.message : 'Unknown error'
+    });
+    return {
+      imageUrl: `data:${mimeType};base64,${base64Data}`,
+      storageType: 'database',
+      storageUrl: null,
+    };
+  }
+}
+
+/**
  * Delete an image from R2 object storage
- * @param imageId - Unique identifier for the image
+ * @param imageId - Unique identifier for the image (UUID string)
  * @param isPublic - Whether the image is in the public or private folder
  */
-export async function deleteImage(imageId: number, isPublic: boolean = false): Promise<void> {
+export async function deleteImage(imageId: string, isPublic: boolean = false): Promise<void> {
   // Try all common extensions since we don't know which one was used
   const extensions = ['png', 'jpg', 'jpeg', 'webp'];
   
@@ -117,11 +171,11 @@ export async function deleteImage(imageId: number, isPublic: boolean = false): P
 
 /**
  * Check if an image exists in R2 object storage
- * @param imageId - Unique identifier for the image
+ * @param imageId - Unique identifier for the image (UUID string)
  * @param isPublic - Whether the image is in the public or private folder
  * @returns True if the image exists, false otherwise
  */
-export async function imageExists(imageId: number, isPublic: boolean = false): Promise<boolean> {
+export async function imageExists(imageId: string, isPublic: boolean = false): Promise<boolean> {
   const extensions = ['png', 'jpg', 'jpeg', 'webp'];
   
   for (const ext of extensions) {

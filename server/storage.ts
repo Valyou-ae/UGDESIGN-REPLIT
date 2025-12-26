@@ -76,6 +76,7 @@ export interface IStorage {
   getImageCountByUserId(userId: string): Promise<number>;
   toggleImageFavorite(imageId: string, userId: string): Promise<GeneratedImage | undefined>;
   deleteImage(imageId: string, userId: string): Promise<boolean>;
+  updateImageStorage(imageId: string, imageUrl: string, storageType: string, storageUrl: string | null): Promise<void>;
   getUserStats(userId: string): Promise<{ images: number; mockups: number; bgRemoved: number; total: number }>;
   
   getUserByAffiliateCode(code: string): Promise<User | undefined>;
@@ -499,6 +500,13 @@ export class DatabaseStorage implements IStorage {
       storageUrl: row.storage_url,
       createdAt: row.created_at,
     };
+  }
+
+  async updateImageStorage(imageId: string, imageUrl: string, storageType: string, storageUrl: string | null): Promise<void> {
+    await this.getClient().query(
+      `UPDATE generated_images SET image_url = $1, storage_type = $2, storage_url = $3 WHERE id = $4`,
+      [imageUrl, storageType, storageUrl, imageId]
+    );
   }
 
   async deleteImage(imageId: string, userId: string): Promise<boolean> {
