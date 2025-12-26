@@ -6,6 +6,7 @@ import { generationRateLimiter, guestGenerationLimiter } from "../rateLimiter";
 import type { Middleware } from "./middleware";
 import type { AuthenticatedRequest } from "../types";
 import { logger } from "../logger";
+import { uploadImageWithFallback } from "../objectStorage";
 
 const GUEST_GALLERY_USER_ID = "guest-gallery-user";
 
@@ -130,29 +131,48 @@ export async function registerGenerationRoutes(app: Express, middleware: Middlew
       }
 
       await ensureGuestGalleryUser();
-      const imageUrl = `data:${result.mimeType};base64,${result.imageData}`;
+      
+      const base64Url = `data:${result.mimeType};base64,${result.imageData}`;
+      
+      // Save image to database first with base64
+      const savedImage = await storage.createImage({
+        userId: GUEST_GALLERY_USER_ID,
+        imageUrl: base64Url,
+        prompt,
+        style: "auto",
+        aspectRatio: "1:1",
+        generationType: "image",
+        isPublic: true,
+        parentImageId: null,
+        editPrompt: null,
+        versionNumber: 0,
+        storageType: 'database',
+        storageUrl: null,
+      });
+      
+      // Now upload to R2 with the actual image ID
+      const storageResult = await uploadImageWithFallback(
+        savedImage.id,
+        result.imageData,
+        result.mimeType,
+        true // Guest images are always public
+      );
+      
+      // If R2 upload succeeded, update the database record
+      if (storageResult.storageType === 'object' && storageResult.storageUrl) {
+        await storage.updateImageStorage(savedImage.id, storageResult.imageUrl, storageResult.storageType, storageResult.storageUrl);
+      }
 
       // Phase 3: Parallelize database operations
       await Promise.all([
-        storage.createImage({
-          userId: GUEST_GALLERY_USER_ID,
-          imageUrl,
-          prompt,
-          style: "auto",
-          aspectRatio: "1:1",
-          generationType: "image",
-          isPublic: true,
-          parentImageId: null,
-          editPrompt: null,
-          versionNumber: 0,
-        }),
         storage.createGalleryImage({
           title: prompt.slice(0, 100),
-          imageUrl,
+          imageUrl: storageResult.imageUrl,
           creator: "UGLI Guest",
           category: "ai-generated",
           aspectRatio: "1:1",
           prompt,
+          sourceImageId: savedImage.id,
         }),
         invalidateCache('gallery:images')
       ]);
@@ -319,13 +339,13 @@ export async function registerGenerationRoutes(app: Express, middleware: Middlew
           sendEvent("progress", { completed: currentCount, total: count });
 
           if (result) {
-            const imageUrl = `data:${result.mimeType};base64,${result.imageData}`;
+            const base64Url = `data:${result.mimeType};base64,${result.imageData}`;
 
-            // Save image to database
+            // Save image to database first with base64 data
             try {
               const savedImage = await storage.createImage({
                 userId,
-                imageUrl,
+                imageUrl: base64Url,
                 prompt,
                 style: stylePreset,
                 aspectRatio,
@@ -335,7 +355,22 @@ export async function registerGenerationRoutes(app: Express, middleware: Middlew
                 parentImageId: null,
                 editPrompt: null,
                 versionNumber: 0,
+                storageType: 'database',
+                storageUrl: null,
               });
+
+              // Now try to upload to R2 with the actual image ID
+              const storageResult = await uploadImageWithFallback(
+                savedImage.id,
+                result.imageData,
+                result.mimeType,
+                Boolean(isPublic)
+              );
+
+              // If R2 upload succeeded, update the database record
+              if (storageResult.storageType === 'object' && storageResult.storageUrl) {
+                await storage.updateImageStorage(savedImage.id, storageResult.imageUrl, storageResult.storageType, storageResult.storageUrl);
+              }
 
               // Phase 3: Parallelize database operations
               if (isPublic) {
@@ -344,7 +379,7 @@ export async function registerGenerationRoutes(app: Express, middleware: Middlew
                     storage.createGalleryImage({
                       sourceImageId: savedImage.id,
                       title: prompt.substring(0, 100),
-                      imageUrl,
+                      imageUrl: storageResult.imageUrl,
                       creator: userId,
                       category: stylePreset !== "auto" ? stylePreset : "General",
                       aspectRatio,
@@ -598,12 +633,14 @@ export async function registerGenerationRoutes(app: Express, middleware: Middlew
 
           if (result) {
             logger.info(`[Premium Gen] Image ${index} generated successfully, saving to database...`, { source: "generation" });
-            const imageUrl = `data:${result.mimeType};base64,${result.imageData}`;
+            
+            const base64Url = `data:${result.mimeType};base64,${result.imageData}`;
 
             try {
+              // Save to database first with base64
               const savedImage = await storage.createImage({
                 userId,
-                imageUrl,
+                imageUrl: base64Url,
                 prompt,
                 style: stylePreset,
                 aspectRatio,
@@ -613,7 +650,22 @@ export async function registerGenerationRoutes(app: Express, middleware: Middlew
                 parentImageId: null,
                 editPrompt: null,
                 versionNumber: 0,
+                storageType: 'database',
+                storageUrl: null,
               });
+
+              // Now upload to R2 with the actual image ID
+              const storageResult = await uploadImageWithFallback(
+                savedImage.id,
+                result.imageData,
+                result.mimeType,
+                Boolean(isPublic)
+              );
+
+              // If R2 upload succeeded, update the database record
+              if (storageResult.storageType === 'object' && storageResult.storageUrl) {
+                await storage.updateImageStorage(savedImage.id, storageResult.imageUrl, storageResult.storageType, storageResult.storageUrl);
+              }
 
               // Phase 3: Parallelize database operations
               if (isPublic) {
@@ -622,7 +674,7 @@ export async function registerGenerationRoutes(app: Express, middleware: Middlew
                     storage.createGalleryImage({
                       sourceImageId: savedImage.id,
                       title: prompt.substring(0, 100),
-                      imageUrl,
+                      imageUrl: storageResult.imageUrl,
                       creator: userId,
                       category: stylePreset !== "auto" ? stylePreset : "General",
                       aspectRatio,
@@ -636,7 +688,7 @@ export async function registerGenerationRoutes(app: Express, middleware: Middlew
                 }
               }
 
-              logger.info(`[Premium Gen] Image ${index} saved with ID ${savedImage.id}, sending to client...`, { source: "generation" });
+              logger.info(`[Premium Gen] Image ${index} saved with ID ${savedImage.id}, storage: ${storageResult.storageType}`, { source: "generation" });
               // Send small event with just the ID - frontend will fetch the image separately
               sendEvent("final_image", {
                 index,
