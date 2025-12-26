@@ -317,11 +317,11 @@ export class DatabaseStorage implements IStorage {
         `INSERT INTO generated_images (
           user_id, folder_id, image_url, prompt, style, aspect_ratio, 
           generation_type, is_favorite, is_public, view_count, 
-          parent_image_id, edit_prompt, version_number, created_at
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NOW())
+          parent_image_id, edit_prompt, version_number, storage_type, storage_url, created_at
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, NOW())
          RETURNING id, user_id, folder_id, image_url, prompt, style, aspect_ratio,
                    generation_type, is_favorite, is_public, view_count, 
-                   parent_image_id, edit_prompt, version_number, created_at`,
+                   parent_image_id, edit_prompt, version_number, storage_type, storage_url, created_at`,
         [
           image.userId,
           image.folderId ?? null,
@@ -335,7 +335,9 @@ export class DatabaseStorage implements IStorage {
           image.viewCount ?? 0,
           image.parentImageId ?? null,
           image.editPrompt ?? null,
-          image.versionNumber ?? 0
+          image.versionNumber ?? 0,
+          image.storageType ?? 'database',
+          image.storageUrl ?? null
         ]
       );
       
@@ -360,6 +362,8 @@ export class DatabaseStorage implements IStorage {
         parentImageId: row.parent_image_id,
         editPrompt: row.edit_prompt,
         versionNumber: row.version_number,
+        storageType: row.storage_type,
+        storageUrl: row.storage_url,
         createdAt: row.created_at
       };
     } catch (error) {
@@ -432,6 +436,8 @@ export class DatabaseStorage implements IStorage {
       parentImageId: row.parent_image_id,
       editPrompt: row.edit_prompt,
       versionNumber: row.version_number,
+      storageType: row.storage_type,
+      storageUrl: row.storage_url,
       createdAt: row.created_at,
     }));
     
@@ -489,6 +495,8 @@ export class DatabaseStorage implements IStorage {
       parentImageId: row.parent_image_id,
       editPrompt: row.edit_prompt,
       versionNumber: row.version_number,
+      storageType: row.storage_type,
+      storageUrl: row.storage_url,
       createdAt: row.created_at,
     };
   }
@@ -1367,6 +1375,8 @@ export class DatabaseStorage implements IStorage {
         parentImageId: row.parent_image_id,
         editPrompt: row.edit_prompt,
         versionNumber: row.version_number,
+        storageType: row.storage_type,
+        storageUrl: row.storage_url,
         createdAt: row.created_at,
       };
       

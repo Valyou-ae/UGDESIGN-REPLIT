@@ -67,6 +67,9 @@ export const generatedImages = pgTable("generated_images", {
   editPrompt: text("edit_prompt"),
   // Version 0 = original image, 1+ = edited versions
   versionNumber: integer("version_number").default(0).notNull(),
+  // R2 Object Storage fields
+  storageType: text("storage_type").default("database"),
+  storageUrl: text("storage_url"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (table) => [
   index("idx_generated_images_user_id").on(table.userId),
@@ -75,6 +78,7 @@ export const generatedImages = pgTable("generated_images", {
   index("idx_generated_images_is_public").on(table.isPublic),
   index("idx_generated_images_folder_id").on(table.folderId),
   index("idx_generated_images_parent_id").on(table.parentImageId),
+  index("idx_generated_images_storage_type").on(table.storageType),
 ]);
 
 export const affiliateCommissions = pgTable("affiliate_commissions", {
